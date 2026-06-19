@@ -1,0 +1,62 @@
+# Isolated stack: dedicated project name + non-standard HOST ports so it does
+# not collide with other projects already using 8000 / 5432 / 9000 / 9001.
+# Only the host side of each mapping changed; container ports are unchanged,
+# so service-to-service networking and the app config stay the same.
+name: ucl-rag
+
+services:
+  ucl-rag-api:
+    build: .
+    container_name: ucl-rag-api
+    restart: unless-stopped
+    ports:
+      - "18000:8000"        # API:        http://localhost:18000
+    environment:
+      - CHROMA_PATH=/app/chroma_db
+      - DOCS_PATH=/app/data/champions_league_docs
+      - USE_OLLAMA=false
+    volumes:
+      - ./chroma_db:/app/chroma_db
+      - ./data:/app/data
+    # The image CMD already starts uvicorn on 0.0.0.0:8000.
+
+  postgres:
+    image: postgres:16
+    container_name: ucl-rag-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rag_user
+      POSTGRES_PASSWORD: rag_password
+      POSTGRES_DB: rag_metadata
+    ports:
+      - "15432:5432"        # Postgres:   localhost:15432
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag_user -d rag_metadata"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: quay.io/minio/minio
+    container_name: ucl-rag-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    ports:
+      - "19000:9000"        # MinIO S3 API:  localhost:19000
+      - "19001:9001"        # MinIO console: http://localhost:19001
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  minio_data:
